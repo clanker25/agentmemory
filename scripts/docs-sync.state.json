@@ -1,0 +1,39 @@
+{
+  "version": "0.9.34",
+  "facts": {
+    "mcpTools": [
+      "54"
+    ],
+    "coreTools": [
+      "9"
+    ],
+    "fallbackTools": [
+      "7"
+    ],
+    "restEndpoints": [
+      "148"
+    ],
+    "skills": [
+      "17"
+    ],
+    "hooks": [
+      "12"
+    ],
+    "tests": [
+      "5200+"
+    ],
+    "functions": [
+      "325"
+    ],
+    "sourceFiles": [
+      "264"
+    ],
+    "loc": [
+      "63000"
+    ],
+    "kvScopes": [
+      "67"
+    ]
+  },
+  "engineVersion": "0.25.1"
+}

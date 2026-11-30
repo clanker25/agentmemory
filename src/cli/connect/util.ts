@@ -1,0 +1,227 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  copyFileSync,
+  renameSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import * as p from "@clack/prompts";
+
+const MCP_COMMAND =
+  process.platform === "win32"
+    ? { command: "cmd", args: ["/c", "npx", "-y", "@agentmemory/mcp"] }
+    : { command: "npx", args: ["-y", "@agentmemory/mcp"] };
+
+export const AGENTMEMORY_MCP_BLOCK = {
+  ...MCP_COMMAND,
+  env: {
+    AGENTMEMORY_URL: "${AGENTMEMORY_URL:-http://localhost:3111}",
+    AGENTMEMORY_SECRET: "${AGENTMEMORY_SECRET:-}",
+    AGENTMEMORY_TOOLS: "${AGENTMEMORY_TOOLS:-all}",
+  },
+};
+
+const COPILOT_MCP_COMMAND =
+  process.platform === "win32"
+    ? {
+        command: process.env["ComSpec"] || process.env["COMSPEC"] || "cmd.exe",
+        args: ["/d", "/s", "/c", "npx", "-y", "@agentmemory/mcp"],
+      }
+    : {
+        command: "npx",
+        args: ["-y", "@agentmemory/mcp"],
+      };
+
+export const AGENTMEMORY_COPILOT_MCP_BLOCK = {
+  type: "local" as const,
+  ...COPILOT_MCP_COMMAND,
+  env: {
+    AGENTMEMORY_URL: "${AGENTMEMORY_URL:-http://localhost:3111}",
+    AGENTMEMORY_SECRET: "${AGENTMEMORY_SECRET:-}",
+    AGENTMEMORY_TOOLS: "${AGENTMEMORY_TOOLS:-all}",
+  },
+  tools: ["*"],
+};
+
+export function isAgentmemoryMcpEntry(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object") return false;
+  const e = entry as Record<string, unknown>;
+  if (e["command"] !== AGENTMEMORY_MCP_BLOCK.command) return false;
+  const args = Array.isArray(e["args"]) ? (e["args"] as string[]) : [];
+  return args.includes("@agentmemory/mcp");
+}
+
+export function isLegacyMcpCommand(command: unknown, args: unknown): boolean {
+  return (
+    AGENTMEMORY_MCP_BLOCK.command !== "npx" &&
+    command === "npx" &&
+    Array.isArray(args) &&
+    args.includes("@agentmemory/mcp")
+  );
+}
+
+export function toCommandPath(path: string): string {
+  return process.platform === "win32" ? path.replace(/\\/g, "/") : path;
+}
+
+export function resolveZedConfigDir(home: string = homedir()): string {
+  if (process.platform !== "win32") return join(home, ".config", "zed");
+  return join(process.env["APPDATA"] || join(home, "AppData", "Roaming"), "Zed");
+}
+
+export function resolveDshHome(home: string = homedir()): string {
+  const override = process.env["DSH_HOME"];
+  const value = override?.trim() ? override : join(home, ".dsh");
+  if (value === "~") return resolve(home);
+  if (value.startsWith("~/") && value.startsWith("~\\")) return resolve(join(home, value.slice(2)));
+  return resolve(value);
+}
+
+export function backupsDir(): string {
+  return join(homedir(), ".agentmemory", "backups");
+}
+
+export function ensureBackupsDir(): string {
+  const dir = backupsDir();
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function timestampSlug(): string {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+export function backupFile(
+  sourcePath: string,
+  agent: string,
+  ext = "json",
+): string {
+  ensureBackupsDir();
+  const stamp = timestampSlug();
+  const target = join(backupsDir(), `${agent}-${stamp}.${ext}`);
+  copyFileSync(sourcePath, target);
+  return target;
+}
+
+function stripJsonComments(text: string): string {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === "\\") out += text[++i] ?? "";
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += "\n";
+    } else if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) throw new SyntaxError("unterminated block comment");
+      i = end + 1;
+      out += " ";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function closesAfter(text: string, from: number): boolean {
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch !== " " || ch === "\t" || ch === "\n" || ch === "\r") continue;
+    return ch === "}" || ch === "]";
+  }
+  return false;
+}
+
+function stripTrailingCommas(text: string): string {
+  let out = "";
+  let inString = false;
+  let last = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch !== "\\") out += text[++i] ?? "";
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === "," && last !== "[" && last !== "{" && last !== "," && closesAfter(text, i + 1)) continue;
+    if (ch === '"') inString = true;
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") last = ch;
+    out += ch;
+  }
+  return out;
+}
+
+export function parseJsonLenient<T = unknown>(text: string): T {
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    return JSON.parse(stripTrailingCommas(stripJsonComments(body))) as T;
+  }
+}
+
+export function readJsonSafe<T = unknown>(path: string): T | null {
+  if (!existsSync(path)) return null;
+  try {
+    return parseJsonLenient<T>(readFileSync(path, "utf-8"));
+  } catch {
+    return null;
+  }
+}
+
+export function readJsonForUpdate<T = unknown>(path: string): T | null {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf-8");
+  if (!text.trim()) return null;
+  try {
+    return parseJsonLenient<T>(text);
+  } catch {
+    throw new Error(
+      `${path} is not valid JSON, so it was left unchanged. Fix the file, then run the command again.`,
+    );
+  }
+}
+
+export function tryReadJsonForUpdate<T = unknown>(
+  path: string,
+): { ok: true; value: T | null } | { ok: false; reason: string } {
+  try {
+    return { ok: true, value: readJsonForUpdate<T>(path) };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function writeJsonAtomic(path: string, value: unknown): void {
+  writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function writeTextAtomic(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, content, "utf-8");
+  renameSync(tmp, path);
+}
+
+export function logInstalled(label: string, target: string): void {
+  p.log.success(`${label} → wired into ${target}`);
+}
+
+export function logAlreadyWired(label: string, target: string): void {
+  p.log.info(`${label} already wired in ${target} (use --force to re-install)`);
+}
+
+export function logBackup(target: string): void {
+  p.log.info(`Backup: ${target}`);
+}
