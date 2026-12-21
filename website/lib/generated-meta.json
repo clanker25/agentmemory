@@ -1,0 +1,20 @@
+{
+  "version": "0.9.39",
+  "mcpTools": 54,
+  "defaultTools": 49,
+  "workspaceTools": 13,
+  "coreTools": 9,
+  "skills": 18,
+  "hooks": 12,
+  "restEndpoints": 149,
+  "testCases": "7100+",
+  "published": "0.9.38",
+  "stars": 31031,
+  "forks": 2779,
+  "contributors": 94,
+  "releases": 60,
+  "npmWeekly": 40813,
+  "npmMonthly": 102196,
+  "npmAllTime": 888215,
+  "generatedAt": "2026-12-20T22:28:40.803Z"
+}
